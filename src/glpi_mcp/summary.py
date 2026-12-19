@@ -9,12 +9,12 @@ import re
 from .formatting import clean
 from .redact import Redactor
 
-_CHAT_HEAD = re.compile(r"(?im)^(?:розмова в .*|користувач:.*|email:.*|початок:.*|=+)\s*$")
-_CHAT_SYS = re.compile(r"(?im)^\s*\[\d{1,2}:\d{2}\]\s*\((?:система|system)\).*$")
+_CHAT_HEAD = re.compile(r"(?im)^(?:розмова в .*|разговор в .*|користувач:.*|пользователь:.*|email:.*|початок:.*|начало:.*|=+)\s*$")
+_CHAT_SYS = re.compile(r"(?im)^\s*\[\d{1,2}:\d{2}\]\s*\((?:система|системное|system)\).*$")
 _STAMP = re.compile(r"\[\d{1,2}:\d{2}(?::\d{2})?\]\s*")
 _QUOTE = re.compile(
-    r"(?im)^\s*(?:-{2,}\s*original message\s*-{2,}|from:|від:|sent:|надіслано:|to:|кому:|"
-    r"on .{5,80} wrote:|.{3,60}\bнаписав\(?а?\)?:)")
+    r"(?im)^\s*(?:-{2,}\s*original message\s*-{2,}|from:|від:|от:|sent:|надіслано:|отправлено:|to:|кому:|"
+    r"on .{5,80} wrote:|.{3,60}\bнаписа[вл]\(?а?\)?:)")
 
 
 def _dumpish(line: str) -> bool:

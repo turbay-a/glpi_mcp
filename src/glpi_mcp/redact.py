@@ -70,18 +70,19 @@ class Redactor:
         add(r"\b(парол\w*|password|passwd|pwd|pass)(\s*[:=]\s*|\s+[-–—]\s+)(?!\[)(\S+)",
             lambda m: f"{m.group(1)}{m.group(2)}{self.mark('пароль приховано')}", re.I)
         add(r"\b(api[_ -]?key|secret|token|токен|ключ|private[_ ]?key|access[_ ]?key|client[_ ]?secret"
-            r"|psk|pre-?shared(?:[ -]key)?|community)(\s*[:=]\s*|\s+[-–—]\s+)(?!\[)(\S+)",
+            r"|секрет\w*|psk|pre-?shared(?:[ -]key)?|community)(\s*[:=]\s*|\s+[-–—]\s+)(?!\[)(\S+)",
             lambda m: f"{m.group(1)}{m.group(2)}{self.mark('секрет приховано')}", re.I)
 
-        add(r"\b(login|логін|username|userid|uid)(\s*[:=]\s*)(?!\[)(\S+)",
+        add(r"\b(login|логін|логин|username|userid|uid)(\s*[:=]\s*)(?!\[)(\S+)",
             lambda m: f"{m.group(1)}{m.group(2)}{self.mark('обліковий запис')}", re.I)
 
         # 4. contact data
         add(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", lambda m: self.mark("email"))
         add(r"(?<!\d)(?:\+?38)?[\s-]?\(?0\d{2}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)", self._phone)
+        add(r"(?<!\d)(?:\+7|8)[\s-]?\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)", self._phone)  # RU/KZ
         add(r"\bUA\d{2}(?:\s?\d{4}){5}\s?\d{0,3}\b", lambda m: self.mark("IBAN"))
         add(r"(?<![\d.])(?:\d[ -]?){15}\d(?!\d)", self._card)
-        add(r"((?:єдрпоу|едрпоу|іпн|ипн|рнокпп)\D{0,12})\d{8,10}",
+        add(r"((?:єдрпоу|едрпоу|іпн|ипн|инн|рнокпп|огрн|снилс|кпп)\D{0,12})\d{8,15}",
             lambda m: f"{m.group(1)}{self.mark('ідентифікатор')}", re.I)
 
         # 5. network topology
@@ -106,7 +107,7 @@ class Redactor:
         add(r"(?<![A-Za-z0-9+/\[])(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*[a-z])(?=[A-Za-z0-9+/]*\d)"
             r"[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/])", lambda m: self.mark("хеш/ключ"))
         add(r"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){3,5}\b", lambda m: self.mark("ліцензійний ключ"))
-        add(r"((?:s/?n|serial|серійн\w+(?:\s+номер)?)\s*[:#№-]?\s*)[A-Z0-9-]{6,}",
+        add(r"((?:s/?n|serial|серійн\w+(?:\s+номер)?|серийн\w+(?:\s+номер)?|с/н)\s*[:#№-]?\s*)[A-Z0-9-]{6,}",
             lambda m: f"{m.group(1)}{self.mark('серійний номер')}", re.I)
         return R
 
@@ -127,7 +128,7 @@ class Redactor:
         if addr.startswith(("0.", "255.")) or addr.endswith(".0.0.0"):
             return v  # masks / version-like noise
         before = m.string[max(0, m.start() - 12):m.start()].lower()
-        if re.search(r"(version|версі\w*|ver\.?|\bv)\s*$", before):
+        if re.search(r"(version|верс[іи]\w*|ver\.?|\bv)\s*$", before):
             return v
         if prefix:
             return self.tag("мережа", v)
