@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "glpi-mcp"
-version = "0.1.0"
-description = "MCP server for GLPI 11 (legacy REST + optional API v2)"
+version = "1.0.0"
+description = "MCP server for GLPI 12 (legacy REST + optional API v2)"
 requires-python = ">=3.10"
 dependencies = ["mcp>=1.2,<2", "httpx>=0.27", "pydantic-settings>=2.2"]
 

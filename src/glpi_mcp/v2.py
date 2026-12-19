@@ -1,4 +1,4 @@
-"""Optional client for GLPI 11 high-level API (api.php, OAuth2 password grant).
+"""Optional client for GLPI 12 high-level API (api.php, OAuth2 password grant).
 
 Experimental: endpoint paths must be verified against {GLPI_URL}/api.php/doc.json
 of the target instance. Every caller must fall back to the legacy client on failure.
