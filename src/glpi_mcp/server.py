@@ -28,6 +28,7 @@ def build_server(settings: Settings | None = None) -> FastMCP:
         red = Redactor(salt, tuple(s.keep_domains.split(",")))
         NAME_STYLE.update(login=False, hide=not s.show_names,
                           pseudo=lambda uid: f"Співробітник {red.pseudonym('user', str(uid))}")
+        ctx.redactor = red
         mcp: FastMCP = GuardedFastMCP("glpi-business", redactor=red)
         modules = (tickets, reports)  # metadata + aggregates only
     else:

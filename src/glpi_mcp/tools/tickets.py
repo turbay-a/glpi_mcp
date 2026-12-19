@@ -9,6 +9,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from ..context import TICKET_COLS, TICKET_LABELS, Ctx, label_rows, resolve_users, user_name
+from ..summary import short_description
 from ..formatting import PRIORITY, TICKET_STATUS, TICKET_TYPE, clean_obj, dump
 
 RO = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
@@ -34,8 +35,9 @@ def register(mcp: FastMCP, c: Ctx) -> None:
         opened_before: str = "",
         limit: int = 20,
         start: int = 0,
+        with_summary: bool = False,
     ) -> str:
-        """Search tickets. Dates as YYYY-MM-DD. status: open=new/in progress (1-4 not solved),
+        """Search tickets. with_summary=true adds a short cleaned description to each row. Dates as YYYY-MM-DD. status: open=new/in progress (1-4 not solved),
         pending=4, solved=5, closed=6, notclosed=all but closed, or a numeric status 1-6.
         Returns id, title, status, priority, dates, category, requester, assignee, entity."""
         crit: list[dict] = []
@@ -63,10 +65,16 @@ def register(mcp: FastMCP, c: Ctx) -> None:
             add(15, "morethan", f"{opened_after} 00:00:00")
         if opened_before:
             add(15, "lessthan", f"{opened_before} 23:59:59")
-        res = api.search("Ticket", crit, TICKET_COLS, start=start, limit=min(limit, 50), sort=19,
-                         uid_cols=False)
-        return dump({"total": res.get("totalcount", 0),
-                     "tickets": clean_obj(resolve_users(api, label_rows(res.get("data", []), TICKET_LABELS)), 300)})
+        cols = TICKET_COLS + ([21] if with_summary else [])
+        res = api.search("Ticket", crit, cols, start=start, limit=min(limit, 50), sort=19, uid_cols=False)
+        data = res.get("data", [])
+        rows = clean_obj(resolve_users(api, label_rows(data, TICKET_LABELS)), 300)
+        if with_summary:
+            if c.business and c.redactor is None:
+                raise RuntimeError("redactor missing")  # fail closed
+            for row, raw in zip(rows, data):
+                row["summary"] = short_description(raw.get("21"), c.redactor)
+        return dump({"total": res.get("totalcount", 0), "tickets": rows})
 
     def get_ticket(ticket_id: int) -> str:
         """Full ticket card: fields (dropdowns expanded), actors, followups, tasks, solutions,
@@ -120,8 +128,11 @@ def register(mcp: FastMCP, c: Ctx) -> None:
         return dump(out)
 
     def get_ticket_business(ticket_id: int) -> str:
-        """Ticket status card WITHOUT free text: title, status, priority, category, organization,
-        dates, SLA deadline, people involved and a content-free timeline (event type, date, author)."""
+        """Ticket status card: title, a short cleaned description (no comments), status, priority,
+        category, organization, dates, SLA deadline, people involved and a content-free timeline
+        (event type, date, author)."""
+        if c.redactor is None:
+            raise RuntimeError("redactor missing")  # fail closed
         t = api.get_item("Ticket", ticket_id, expand_dropdowns="true")
         events = []
         for kind, sub in (("коментар", "ITILFollowup"), ("задача", "TicketTask"), ("рішення", "ITILSolution")):
@@ -144,6 +155,7 @@ def register(mcp: FastMCP, c: Ctx) -> None:
             "opened": t.get("date"), "taken_into_account": t.get("takeintoaccountdate"),
             "solved": t.get("solvedate"), "closed": t.get("closedate"), "modified": t.get("date_mod"),
             "time_to_resolve": t.get("time_to_resolve"),
+            "summary": short_description(t.get("content"), c.redactor),
             "people": people, "timeline": events,
             "attachments_count": len(api.get_subitems("Ticket", ticket_id, "Document_Item")),
         }, 500))

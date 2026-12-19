@@ -57,3 +57,16 @@ def test_ipv6_and_login_and_port():
 def test_url_with_brackets_fully_masked():
     out = R.scrub("див. https://x.example.com/a[1]/click/AbCdEf123 далі")
     assert "click" not in out and "AbCdEf" not in out
+
+
+def test_hostnames_guids_and_new_tlds():
+    out = R.scrub("DC B1-P-DC-REPL, RODC01, PL-SH52-BUH09, rdp-worker03, "
+                  "frosty-margulis.135-181-60-19.plesk.page, id 314069f8-5139-4abd-8ba4-c9589e98d960")
+    for leak in ("B1-P", "RODC", "SH52", "worker03", "plesk", "314069f8"):
+        assert leak not in out
+
+
+def test_hostname_rule_leaves_standards_and_plain_words():
+    for t in ["CVE-2024-1234 та COVID-19", "Wi-Fi і e-mail, back-end", "дата 2026-12-10, тел. 44-5",
+              "використати UTF-8 і TLS-1.2", "Windows-11 та Office-365"]:
+        assert R.scrub(t) == t, R.scrub(t)

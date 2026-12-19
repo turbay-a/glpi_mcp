@@ -15,7 +15,11 @@ from hashlib import sha256
 from typing import Callable
 
 TLDS = (r"ua|com|net|org|io|dev|eu|ru|info|biz|cloud|app|tech|online|site|pro|me|co|"
-        r"loc|local|lan|internal|corp|intra|home|ad")
+        r"loc|local|lan|internal|corp|intra|home|ad|"
+        r"page|xyz|link|top|club|store|shop|live|space|website|email|network|systems|services|"
+        r"solutions|digital|media|group|agency|ltd|inc|gov|edu|us|ai|de|pl|fr|nl|uk|cz|sk|by|kz|md|ro|tv|ws")
+# prefixes of hyphenated tokens that are NOT hostnames (standards, products, diseases...)
+NOT_HOST = re.compile(r"(?i)^(?:cve|covid|iso|sha|utf|usb|tls|ssl|rfc|win|office|ipv|md5|gost|гост|wi)")
 
 
 def _luhn(digits: str) -> bool:
@@ -90,6 +94,10 @@ class Redactor:
         add(rf"\b(?:[a-z0-9][a-z0-9-]*\.)+(?:{TLDS})\b", self._domain, re.I)
         add(r"\b(?:srv|server|sql|dc|db|web|app|fw|sw|rtr|nas|esx|vm|pve|k8s|kube|hv|mail|exch|mx|bk|dns|ntp|vpn)"
             r"[-_]?[\w-]*\d[\w-]*\b", lambda m: self.tag("хост", m.group(0)), re.I)
+        add(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", lambda m: self.mark("ідентифікатор"), re.I)
+        # host-like names without a known prefix: B1-P-DC-REPL, PL-SH52-BUH09, RODC01, rdp-worker03
+        add(r"(?<![\w\[-])(?=[A-Za-z0-9-]*\d)(?=(?:[A-Za-z0-9-]*[A-Za-z]){2})[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+(?![\w-])"
+            r"|(?<![\w\[-])[A-Z]{4,}\d{1,4}(?!\w)", self._hostname)
         add(r"([A-Za-z0-9\])]+):(\d{2,5})\b", self._hostport)
         add(r"(\bпорт\w*\s*:?\s*)\d{2,5}\b", lambda m: f"{m.group(1)}{self.mark('порт')}", re.I)
 
@@ -143,6 +151,12 @@ class Redactor:
         if re.fullmatch(r"\d+(?:\.\d+)+", v):
             return v
         return self.tag("домен", v)
+
+    def _hostname(self, m: re.Match) -> str:
+        v = m.group(0)
+        if len(v) < 5 or NOT_HOST.match(v) or re.fullmatch(r"[\d-]+", v):
+            return v
+        return self.tag("хост", v)
 
     def _hostport(self, m: re.Match) -> str:
         host = m.group(1)

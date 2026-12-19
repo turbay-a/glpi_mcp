@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from .config import Settings
 from .legacy import LegacyClient
+from .redact import Redactor
 from .v2 import V2Client
 
 
@@ -12,6 +13,7 @@ class Ctx:
     settings: Settings
     api: LegacyClient
     v2: V2Client | None
+    redactor: "Redactor | None" = None
 
     @property
     def read_only(self) -> bool:
