@@ -1,0 +1,30 @@
+# MCP uses stdio, so this is not a long-running service. Use:
+#   docker compose build
+#   docker compose run --rm -T glpi-mcp
+# Settings are read from .env (never baked into the image).
+services:
+  glpi-mcp:
+    build: .
+    image: glpi-mcp:1.1.0
+    env_file: .env
+    stdin_open: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Network mode: HTTPS-capable endpoint protected by bearer tokens (put a TLS reverse proxy in front).
+  #   docker compose up -d glpi-mcp-http
+  # Requires GLPI_MCP_TOKENS in .env (generate with: docker compose run --rm -T glpi-mcp token).
+  glpi-mcp-http:
+    build: .
+    image: glpi-mcp:1.1.0
+    env_file: .env
+    environment:
+      GLPI_MCP_TRANSPORT: http
+      GLPI_MCP_HOST: 0.0.0.0
+      GLPI_MCP_PORT: "8000"
+    ports: ["127.0.0.1:8000:8000"]   # publish only on localhost; expose through the TLS proxy
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

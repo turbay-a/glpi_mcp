@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import mimetypes
 import os
+import re
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from ..context import TICKET_COLS, TICKET_LABELS, Ctx, label_rows, resolve_users, user_name
+from ..security import UNTRUSTED_NOTICE
 from ..summary import short_description
 from ..formatting import PRIORITY, TICKET_STATUS, TICKET_TYPE, clean_obj, dump
 
@@ -18,6 +21,33 @@ RW = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=Fa
 # Ticket_User / Group_Ticket actor types
 ACTOR = {"requester": 1, "assignee": 2, "observer": 3}
 ROLE = {v: k for k, v in ACTOR.items()}
+
+
+MAX_TEXT = 20_000   # longest content accepted by write tools
+MAX_UPLOAD = 20 * 1024 * 1024
+Text = Annotated[str, Field(max_length=MAX_TEXT)]
+Title = Annotated[str, Field(max_length=250)]
+PosInt = Annotated[int, Field(ge=1)]
+_SAFE_QUERY = re.compile(r"[\w\s-]+")
+
+
+def _window(limit: int, start: int) -> tuple[int, int]:
+    return max(1, min(limit, 50)), max(0, min(start, 100_000))
+
+
+def _unsafe_business_query(text: str, redactor) -> str | None:
+    """Business text search must not work as an oracle for hidden data: searching for "192.168.1" or
+    "пароль: a" and watching the hit count would reveal the very values the filter hides, one
+    character at a time. Only short plain words are allowed; anything the filter would change,
+    anything with dots/colons/@/slashes or long digit runs is refused."""
+    t = text.strip()
+    if not 3 <= len(t) <= 60:
+        return "довжина запиту має бути від 3 до 60 символів"
+    if not _SAFE_QUERY.fullmatch(t) or re.search(r"\d{4,}", t):
+        return "дозволені лише літери, цифри (до 3 підряд), пробіл і дефіс"
+    if redactor is None or redactor.scrub(t) != t:
+        return "запит схожий на чутливі дані (адреса, пароль, ключ тощо)"
+    return None
 
 
 def register(mcp: FastMCP, c: Ctx) -> None:
@@ -40,6 +70,11 @@ def register(mcp: FastMCP, c: Ctx) -> None:
         """Search tickets. with_summary=true adds a short cleaned description to each row. Dates as YYYY-MM-DD. status: open=new/in progress (1-4 not solved),
         pending=4, solved=5, closed=6, notclosed=all but closed, or a numeric status 1-6.
         Returns id, title, status, priority, dates, category, requester, assignee, entity."""
+        limit, start = _window(limit, start)
+        if text and c.business:
+            why = _unsafe_business_query(text, c.redactor)
+            if why:
+                return dump({"error": f"Пошук за таким текстом у бізнес-режимі заборонено: {why}"})
         crit: list[dict] = []
 
         def add(field: int, stype: str, value, link: str = "AND"):
@@ -66,7 +101,7 @@ def register(mcp: FastMCP, c: Ctx) -> None:
         if opened_before:
             add(15, "lessthan", f"{opened_before} 23:59:59")
         cols = TICKET_COLS + ([21] if with_summary else [])
-        res = api.search("Ticket", crit, cols, start=start, limit=min(limit, 50), sort=19, uid_cols=False)
+        res = api.search("Ticket", crit, cols, start=start, limit=limit, sort=19, uid_cols=False)
         data = res.get("data", [])
         rows = clean_obj(resolve_users(api, label_rows(data, TICKET_LABELS)), 300)
         if with_summary:
@@ -74,13 +109,16 @@ def register(mcp: FastMCP, c: Ctx) -> None:
                 raise RuntimeError("redactor missing")  # fail closed
             for row, raw in zip(rows, data):
                 row["summary"] = short_description(raw.get("21"), c.redactor)
-        return dump({"total": res.get("totalcount", 0), "tickets": rows})
+        out = {"total": res.get("totalcount", 0), "tickets": rows}
+        if with_summary:
+            out["_notice"] = UNTRUSTED_NOTICE
+        return dump(out)
 
-    def get_ticket(ticket_id: int) -> str:
+    def get_ticket(ticket_id: PosInt) -> str:
         """Full ticket card: fields (dropdowns expanded), actors, followups, tasks, solutions,
         documents and linked assets."""
         t = api.get_item("Ticket", ticket_id, expand_dropdowns="true", with_devices="false")
-        out = {"ticket": clean_obj(t, 4000)}
+        out = {"_notice": UNTRUSTED_NOTICE, "ticket": clean_obj(t, 4000)}
         timeline = None
         if c.v2:
             try:
@@ -127,7 +165,7 @@ def register(mcp: FastMCP, c: Ctx) -> None:
                if name_contains.lower() in str(r.get("completename", r.get("name", ""))).lower()]
         return dump(out)
 
-    def get_ticket_business(ticket_id: int) -> str:
+    def get_ticket_business(ticket_id: PosInt) -> str:
         """Ticket status card: title, a short cleaned description (no comments), status, priority,
         category, organization, dates, SLA deadline, people involved and a content-free timeline
         (event type, date, author)."""
@@ -147,6 +185,7 @@ def register(mcp: FastMCP, c: Ctx) -> None:
             if role:
                 people[role].append(user_name(api, int(r["users_id"])))
         return dump(clean_obj({
+            "_notice": UNTRUSTED_NOTICE,
             "id": t.get("id"), "title": t.get("name"),
             "status": TICKET_STATUS.get(t.get("status"), t.get("status")),
             "priority": PRIORITY.get(t.get("priority"), t.get("priority")),
@@ -177,8 +216,8 @@ def register(mcp: FastMCP, c: Ctx) -> None:
 
     @mcp.tool(annotations=RW)
     def create_ticket(
-        title: str,
-        content: str,
+        title: Title,
+        content: Text,
         requester_id: int | None = None,
         assignee_id: int | None = None,
         entity_id: int | None = None,
@@ -205,12 +244,12 @@ def register(mcp: FastMCP, c: Ctx) -> None:
 
     @mcp.tool(annotations=RW)
     def update_ticket(
-        ticket_id: int,
+        ticket_id: PosInt,
         status: int | None = None,
         category_id: int | None = None,
         priority: int | None = None,
         urgency: int | None = None,
-        title: str | None = None,
+        title: Title | None = None,
     ) -> str:
         """Update ticket fields. status: 1 new, 2 assigned, 3 planned, 4 pending, 5 solved, 6 closed.
         To solve a ticket prefer add_solution."""
@@ -222,7 +261,7 @@ def register(mcp: FastMCP, c: Ctx) -> None:
         return dump(api.update("Ticket", ticket_id, data))
 
     @mcp.tool(annotations=RW)
-    def assign_ticket(ticket_id: int, user_id: int | None = None, group_id: int | None = None,
+    def assign_ticket(ticket_id: PosInt, user_id: int | None = None, group_id: int | None = None,
                       role: Literal["assignee", "requester", "observer"] = "assignee") -> str:
         """Add a user and/or group to a ticket with a role."""
         res = []
@@ -235,13 +274,13 @@ def register(mcp: FastMCP, c: Ctx) -> None:
         return dump(res or "Provide user_id and/or group_id")
 
     @mcp.tool(annotations=RW)
-    def add_followup(ticket_id: int, content: str, private: bool = False) -> str:
+    def add_followup(ticket_id: PosInt, content: Text, private: bool = False) -> str:
         """Add a followup (comment) to a ticket."""
         return dump(api.create("ITILFollowup", {"itemtype": "Ticket", "items_id": ticket_id,
                                                 "content": content, "is_private": int(private)}))
 
     @mcp.tool(annotations=RW)
-    def add_task(ticket_id: int, content: str, duration_minutes: int = 0, private: bool = False) -> str:
+    def add_task(ticket_id: PosInt, content: str, duration_minutes: int = 0, private: bool = False) -> str:
         """Add a task to a ticket, optionally with time spent."""
         d: dict = {"tickets_id": ticket_id, "content": content, "is_private": int(private)}
         if duration_minutes:
@@ -249,18 +288,25 @@ def register(mcp: FastMCP, c: Ctx) -> None:
         return dump(api.create("TicketTask", d))
 
     @mcp.tool(annotations=RW)
-    def add_solution(ticket_id: int, content: str) -> str:
+    def add_solution(ticket_id: PosInt, content: Text) -> str:
         """Propose a solution; GLPI moves the ticket to 'Solved' (5)."""
         return dump(api.create("ITILSolution", {"itemtype": "Ticket", "items_id": ticket_id,
                                                 "content": content}))
 
+    root = os.path.realpath(os.path.expanduser(c.settings.upload_dir)) if c.settings.upload_dir else ""
+    if not root:  # arbitrary-file-read guard: the tool exists only when an upload folder is configured
+        return
+
     @mcp.tool(annotations=RW)
-    def attach_document(ticket_id: int, file_path: str) -> str:
-        """Upload a local file and attach it to a ticket (max 20 MB)."""
-        p = os.path.realpath(os.path.expanduser(file_path))
+    def attach_document(ticket_id: PosInt, file_path: str) -> str:
+        """Upload a file from the configured upload folder (GLPI_UPLOAD_DIR) and attach it to a ticket (max 20 MB).
+        file_path is relative to that folder."""
+        p = os.path.realpath(os.path.join(root, file_path))  # resolves .. and symlinks before the check
+        if os.path.commonpath([root, p]) != root:
+            return "File must be inside the upload folder"
         if not os.path.isfile(p):
             return f"File not found: {file_path}"
-        if os.path.getsize(p) > 20 * 1024 * 1024:
+        if os.path.getsize(p) > MAX_UPLOAD:
             return "File is larger than 20 MB"
         with open(p, "rb") as f:
             data = f.read()

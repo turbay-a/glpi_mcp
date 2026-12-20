@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from typing import Literal
 
+from typing import Annotated
+
 from mcp.server.fastmcp import FastMCP
+from pydantic import Field
 
 from ..context import ASSET_COLS, ASSET_LABELS, Ctx, label_rows
 from ..formatting import clean_obj, dump
@@ -80,7 +83,7 @@ def register(mcp: FastMCP, c: Ctx) -> None:
     @mcp.tool(annotations=RW)
     def update_asset(itemtype: AssetType, asset_id: int, user_id: int | None = None,
                      location_id: int | None = None, state_id: int | None = None,
-                     comment: str | None = None) -> str:
+                     comment: Annotated[str, Field(max_length=5000)] | None = None) -> str:
         """Update an asset's assigned user, location, state or comment."""
         data = {k: v for k, v in {"users_id": user_id, "locations_id": location_id,
                                   "states_id": state_id, "comment": comment}.items() if v is not None}

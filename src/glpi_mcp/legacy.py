@@ -5,6 +5,7 @@ There is deliberately no delete method.
 from __future__ import annotations
 
 import json
+import re
 import threading
 from typing import Any
 
@@ -15,6 +16,24 @@ from .config import Settings
 
 class GlpiError(Exception):
     pass
+
+
+# Names and ids end up inside URL paths and query keys: validate them so that a model (or a ticket
+# text steering it) cannot reach other endpoints with "../", "?", "#" or extra query parameters.
+_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
+_CRIT_KEYS = {"link", "field", "searchtype", "value", "criteria", "meta", "itemtype"}
+
+
+def _name(v: str) -> str:
+    if not isinstance(v, str) or not _NAME.fullmatch(v):
+        raise GlpiError("Invalid itemtype")
+    return v
+
+
+def _int(v: Any) -> int:
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        raise GlpiError("Invalid id")
+    return v
 
 
 class LegacyClient:
@@ -98,20 +117,20 @@ class LegacyClient:
 
     # -- operations --------------------------------------------------------
     def get_item(self, itemtype: str, item_id: int, **params: Any) -> dict:
-        return self._request("GET", f"{itemtype}/{item_id}", params=params)
+        return self._request("GET", f"{_name(itemtype)}/{_int(item_id)}", params=params)
 
     def get_subitems(self, itemtype: str, item_id: int, sub: str, **params: Any) -> list:
         params.setdefault("range", "0-199")
-        res = self._request("GET", f"{itemtype}/{item_id}/{sub}", params=params)
+        res = self._request("GET", f"{_name(itemtype)}/{_int(item_id)}/{_name(sub)}", params=params)
         return res if isinstance(res, list) else []
 
     def list_items(self, itemtype: str, **params: Any) -> list:
         params.setdefault("range", "0-199")
-        res = self._request("GET", itemtype, params=params)
+        res = self._request("GET", _name(itemtype), params=params)
         return res if isinstance(res, list) else []
 
     def list_search_options(self, itemtype: str) -> dict:
-        return self._request("GET", f"listSearchOptions/{itemtype}")
+        return self._request("GET", f"listSearchOptions/{_name(itemtype)}")
 
     def search(
         self,
@@ -124,28 +143,34 @@ class LegacyClient:
         order: str = "DESC",
         uid_cols: bool = True,
     ) -> dict:
-        p: dict[str, Any] = {"range": f"{start}-{start + limit - 1}", "order": order}
+        _name(itemtype)
+        limit, start = max(1, min(int(limit), 1000)), max(0, min(int(start), 1_000_000))
+        p: dict[str, Any] = {"range": f"{start}-{start + limit - 1}", "order": "ASC" if str(order).upper() == "ASC" else "DESC"}
         if uid_cols:
             p["uid_cols"] = 1
         if sort is not None:
-            p["sort"] = sort
+            p["sort"] = _int(sort)
         for i, c in enumerate(criteria or []):
             for k, v in c.items():
+                if k not in _CRIT_KEYS:
+                    raise GlpiError(f"Invalid criteria key: {k!r}")
                 if k == "criteria":
                     for j, sc in enumerate(v):
                         for sk, sv in sc.items():
+                            if sk not in _CRIT_KEYS - {"criteria"}:
+                                raise GlpiError(f"Invalid criteria key: {sk!r}")
                             p[f"criteria[{i}][criteria][{j}][{sk}]"] = sv
                 else:
                     p[f"criteria[{i}][{k}]"] = v
         for i, f in enumerate(forcedisplay or []):
-            p[f"forcedisplay[{i}]"] = f
+            p[f"forcedisplay[{i}]"] = _int(f)
         return self._request("GET", f"search/{itemtype}", params=p)
 
     def create(self, itemtype: str, data: dict) -> dict:
-        return self._request("POST", itemtype, json={"input": data})
+        return self._request("POST", _name(itemtype), json={"input": data})
 
     def update(self, itemtype: str, item_id: int, data: dict) -> Any:
-        return self._request("PUT", f"{itemtype}/{item_id}", json={"input": data})
+        return self._request("PUT", f"{_name(itemtype)}/{_int(item_id)}", json={"input": data})
 
     def upload_document(self, ticket_id: int, filename: str, data: bytes, mime: str) -> int:
         manifest = json.dumps({"input": {"name": filename, "_filename": [filename]}})
@@ -161,6 +186,6 @@ class LegacyClient:
         self._request(
             "POST",
             "Document_Item",
-            json={"input": {"documents_id": doc_id, "itemtype": "Ticket", "items_id": ticket_id}},
+            json={"input": {"documents_id": doc_id, "itemtype": "Ticket", "items_id": _int(ticket_id)}},
         )
         return doc_id

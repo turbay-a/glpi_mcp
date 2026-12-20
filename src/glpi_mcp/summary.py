@@ -7,7 +7,9 @@ from __future__ import annotations
 import re
 
 from .formatting import clean
-from .redact import Redactor
+from .redact import Redactor, RedactionError
+
+RAW_LIMIT = 8000  # only the head of a huge text is needed; cut at whitespace so no token is split
 
 _CHAT_HEAD = re.compile(r"(?im)^(?:розмова в .*|разговор в .*|користувач:.*|пользователь:.*|email:.*|початок:.*|начало:.*|=+)\s*$")
 _CHAT_SYS = re.compile(r"(?im)^\s*\[\d{1,2}:\d{2}\]\s*\((?:система|системное|system)\).*$")
@@ -25,14 +27,14 @@ def _dumpish(line: str) -> bool:
     return (len(s) - letters) / len(s) > 0.35
 
 
-def _collapse_dumps(text: str) -> str:
+def _collapse_dumps(text: str, redactor: Redactor | None = None) -> str:
     out: list[str] = []
     run = 0
     for ln in text.split("\n"):
         if _dumpish(ln):
             run += 1
             if run == 3:
-                out.append("[технічний вивід приховано]")
+                out.append(redactor.mark("технічний вивід приховано") if redactor else "[технічний вивід приховано]")
             if run >= 3:
                 continue
             out.append(ln)
@@ -55,13 +57,18 @@ def short_description(raw: str | None, redactor: Redactor | None, limit: int = 4
     if not raw:
         return None
     text = clean(raw, limit=10**7)
+    if len(text) > RAW_LIMIT:
+        text = (text[:RAW_LIMIT].rsplit(None, 1) or [""])[0]
     text = _CHAT_SYS.sub("", _CHAT_HEAD.sub("", text))
     text = _STAMP.sub("", text)
     m = _QUOTE.search(text)
     if m and m.start() > 40:  # keep a header-only message, cut a quoted chain below the first part
         text = text[:m.start()]
-    text = _collapse_dumps(text)
+    text = _collapse_dumps(text, redactor)
     if redactor is not None:
-        text = redactor.scrub(text)
+        try:
+            text = redactor.scrub(text)
+        except RedactionError:
+            return "[опис приховано: текст надто складний для безпечного очищення]"
     text = re.sub(r"\s+", " ", text).strip()
     return _truncate(text, limit) or None

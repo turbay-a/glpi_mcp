@@ -14,6 +14,11 @@ _TAG = re.compile(r"<[^>]+>")
 _BR = re.compile(r"<\s*(br|/p|/div|/li)\s*/?>", re.I)
 
 
+# zero-width / bidi / format characters and the Unicode "tag" block: used to hide instructions
+# from a human reader while a model still reads them
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u206a-\u206f\ufeff\U000e0000-\U000e007f]")
+
+
 def clean(value: Any, limit: int = 3000) -> Any:
     """HTML (often entity-escaped in GLPI) -> plain text, truncated."""
     if not isinstance(value, str):
@@ -21,8 +26,15 @@ def clean(value: Any, limit: int = 3000) -> Any:
     text = html.unescape(value)
     if "<" in text:
         text = html.unescape(_TAG.sub("", _BR.sub("\n", text)))
+    text = _INVISIBLE.sub("", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return text if len(text) <= limit else text[:limit] + f"… [обрізано, {len(text)} символів]"
+    if len(text) <= limit:
+        return text
+    # cut on a word boundary: a value split in the middle (half an IP) would escape the redaction rules
+    head = text[:limit]
+    if not text[limit].isspace():
+        head = head.rsplit(None, 1)[0] if len(head.split(None, 1)) > 1 else ""
+    return head + f"… [обрізано, {len(text)} символів]"
 
 
 def clean_obj(obj: Any, limit: int = 3000) -> Any:

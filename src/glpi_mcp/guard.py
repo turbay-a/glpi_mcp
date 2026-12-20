@@ -4,6 +4,7 @@ Fail-closed: if anything goes wrong, the call fails instead of returning unredac
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sys
@@ -13,6 +14,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import TextContent
 
 from .redact import Redactor
+from .security import RateLimiter, current_client, public_error
 
 log = logging.getLogger("glpi_mcp.audit")
 if not log.handlers:
@@ -53,18 +55,28 @@ def _scrub_result(r: Redactor, res: Any) -> Any:
 
 
 class GuardedFastMCP(FastMCP):
-    def __init__(self, *a: Any, redactor: Redactor, **kw: Any):
+    def __init__(self, *a: Any, redactor: Redactor, rate_limit: int = 0, **kw: Any):
         super().__init__(*a, **kw)
         self._redactor = redactor
+        self._limiter = RateLimiter(rate_limit)
 
     async def call_tool(self, name: str, arguments: dict[str, Any]):  # type: ignore[override]
+        client = current_client.get()
+        if not self._limiter.allow(client):
+            log.warning("client=%s tool=%s RATE-LIMITED", client, name)
+            raise RuntimeError(f"Забагато запитів. Спробуйте через {self._limiter.retry_after(client)} с")
         before = dict(self._redactor.counts)
-        res = await super().call_tool(name, arguments)
         try:
-            safe = _scrub_result(self._redactor, res)
+            res = await super().call_tool(name, arguments)
+        except Exception as e:  # the raw message can hold internal URLs / GLPI bodies: never forward it
+            log.warning("client=%s tool=%s ERROR %s: %s", client, name, type(e).__name__, str(e)[:300])
+            raise RuntimeError(public_error(e)) from None
+        try:
+            # regex work off the event loop, so a heavy text cannot stall other clients
+            safe = await asyncio.to_thread(_scrub_result, self._redactor, res)
         except Exception as e:
-            log.error("tool=%s BLOCKED (%s)", name, type(e).__name__)
+            log.error("client=%s tool=%s BLOCKED (%s)", client, name, type(e).__name__)
             raise RuntimeError("Відповідь приховано: помилка фільтра обезличення") from None
         delta = {k: v - before.get(k, 0) for k, v in self._redactor.counts.items() if v != before.get(k, 0)}
-        log.info("tool=%s args=%s redacted=%s", name, sorted(arguments), delta or "-")
+        log.info("client=%s tool=%s args=%s redacted=%s", client, name, sorted(arguments), delta or "-")
         return safe

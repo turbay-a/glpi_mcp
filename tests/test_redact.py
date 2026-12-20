@@ -77,3 +77,20 @@ def test_hostname_rule_leaves_standards_and_plain_words():
     for t in ["CVE-2024-1234 та COVID-19", "Wi-Fi і e-mail, back-end", "дата 2026-12-10, тел. 44-5",
               "використати UTF-8 і TLS-1.2", "Windows-11 та Office-365"]:
         assert R.scrub(t) == t, R.scrub(t)
+
+
+@pytest.mark.parametrize("lang,expect", [
+    ("uk", "[внутр. IP"), ("en", "[internal IP"), ("ru", "[внутр. IP")])
+def test_label_language(lang, expect):
+    r = Redactor("s", lang=lang)
+    assert expect in r.scrub("сервер 10.1.2.3")
+
+
+def test_english_labels_idempotent_and_no_leak():
+    r = Redactor("s", lang="en")
+    text = "login: bob password: Secr3t!x host db-prod-01.corp.local ip 10.1.2.3 port 8443 mail a@b.com"
+    out = r.scrub(text)
+    for leak in ("Secr3t", "10.1.2.3", "corp.local", "8443", "a@b.com", "bob"):
+        assert leak not in out
+    assert "[password hidden]" in out and "[internal IP" in out
+    assert r.scrub(out) == out
